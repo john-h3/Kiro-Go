@@ -513,7 +513,7 @@ func TestMergeUniqueModelsPreservesUnionAcrossAccounts(t *testing.T) {
 
 func TestRequestLogKeepsOriginalAndRewrittenModels(t *testing.T) {
 	h := &Handler{}
-	h.recordSuccessLog("openai", "claude-sonnet-4.5", "account", 10, 0, 5, "client-model-v2")
+	h.recordSuccessLog("openai", "claude-sonnet-4.5", "account", "", 6, 4, 0, 5, "client-model-v2")
 
 	logs := h.getRequestLogs()
 	if len(logs) != 1 {

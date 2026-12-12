@@ -146,6 +146,7 @@
     renderAccounts();
     renderPromptRules();
     renderLogs(logsCache);
+    renderUsage();
   }
   function updateLangButtons() {
     qsa('.lang-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.lang === currentLang));
@@ -809,6 +810,320 @@
         if (!$('tabLogs').classList.contains('hidden')) loadLogs();
       }, 5000);
     }
+  }
+
+  // ===== Usage =====
+  const USAGE_DIMS = ['account', 'region', 'model', 'endpoint', 'apiKey'];
+  const USAGE_OTHER = '__other__';
+  const USAGE_COLORS = ['#2d62ef', '#0f766e', '#9148ff', '#ffae04', '#e54b4f', '#0891b2', '#db2777', '#65a30d', '#94a3b8'];
+  const usageState = { filters: {}, data: null, loading: false };
+
+  function usageDimLabel(dim, value, label) {
+    if (value === USAGE_OTHER) return t('usage.other');
+    if (!value) return t('usage.none');
+    let text = label || value;
+    if (dim === 'account' && privacyModeEnabled && text.includes('@')) text = maskEmail(text);
+    return text;
+  }
+
+  function formatUsageMetric(metric, v) {
+    if (metric === 'credits') return (v || 0).toFixed(v >= 100 ? 1 : 3);
+    return formatNum(Math.round(v || 0));
+  }
+
+  function usageQueryString() {
+    const days = parseInt($('usageRange').value || '1', 10);
+    const to = Math.floor(Date.now() / 1000);
+    const from = to - days * 86400;
+    const p = new URLSearchParams({
+      from: String(from),
+      to: String(to),
+      tz: String(-new Date().getTimezoneOffset()),
+      groupBy: $('usageGroupBy').value || 'model',
+      metric: $('usageMetric').value || 'credits'
+    });
+    const gran = $('usageGranularity').value;
+    if (gran) p.set('granularity', gran);
+    for (const d of USAGE_DIMS) {
+      const v = usageState.filters[d];
+      if (v !== undefined && v !== null) p.set(d, v === '' ? '-' : v);
+    }
+    return p.toString();
+  }
+
+  async function loadUsage() {
+    if (usageState.loading) return;
+    usageState.loading = true;
+    try {
+      const res = await api('/usage?' + usageQueryString());
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      usageState.data = await res.json();
+      renderUsage();
+    } catch (e) {
+      toast(t('usage.loadFailed'), 'error');
+    } finally {
+      usageState.loading = false;
+    }
+  }
+
+  function renderUsage() {
+    const d = usageState.data;
+    if (!d || !$('usageChart')) return;
+    renderUsageFilters(d);
+    renderUsageTotals(d);
+    renderUsageChart(d);
+    renderUsageBreakdown(d);
+  }
+
+  function renderUsageFilters(d) {
+    for (const dim of USAGE_DIMS) {
+      const sel = $('usageFilter-' + dim);
+      if (!sel) continue;
+      const opts = (d.options && d.options[dim]) || [];
+      const current = usageState.filters[dim];
+      let html = '<option value="__all__">' + escapeHtml(t('usage.all')) + '</option>';
+      let found = current === undefined;
+      for (const o of opts) {
+        const val = o.value === '' ? '-' : o.value;
+        const isSel = current !== undefined && (current === o.value);
+        if (isSel) found = true;
+        html += '<option value="' + escapeAttr(val) + '"' + (isSel ? ' selected' : '') + '>' +
+          escapeHtml(usageDimLabel(dim, o.value, o.label)) + '</option>';
+      }
+      // Keep the active selection visible even when it has no data in range.
+      if (!found) {
+        const val = current === '' ? '-' : current;
+        html += '<option value="' + escapeAttr(val) + '" selected>' + escapeHtml(usageDimLabel(dim, current, '')) + '</option>';
+      }
+      sel.innerHTML = html;
+    }
+    refreshCustomSelects($('tabUsage'));
+  }
+
+  function renderUsageTotals(d) {
+    const tot = d.totals || {};
+    const rate = tot.requests ? ((tot.success / tot.requests) * 100).toFixed(1) + '%' : '-';
+    const cell = (label, value, sub) =>
+      '<div class="usage-total"><div class="usage-total-label">' + escapeHtml(label) + '</div>' +
+      '<div class="usage-total-value">' + escapeHtml(value) + '</div>' +
+      (sub ? '<div class="usage-total-sub">' + escapeHtml(sub) + '</div>' : '') + '</div>';
+    $('usageTotals').innerHTML =
+      cell(t('usage.metric.credits'), formatUsageMetric('credits', tot.credits)) +
+      cell(t('usage.metric.tokens'), formatNum(tot.tokens || 0),
+        t('usage.inputOutput', formatNum(tot.inputTokens || 0), formatNum(tot.outputTokens || 0))) +
+      cell(t('usage.metric.requests'), formatNum(tot.requests || 0),
+        t('usage.successErrors', formatNum(tot.success || 0), formatNum(tot.errors || 0))) +
+      cell(t('usage.successRate'), rate);
+  }
+
+  function usageColorMap(d) {
+    const map = {};
+    (d.topGroups || []).forEach((k, i) => {
+      map[k] = k === USAGE_OTHER ? USAGE_COLORS[USAGE_COLORS.length - 1] : USAGE_COLORS[i % (USAGE_COLORS.length - 1)];
+    });
+    return map;
+  }
+
+  function usageGroupLabelMap(d) {
+    const map = {};
+    (d.breakdown || []).forEach(g => { map[g.key] = g.label; });
+    return map;
+  }
+
+  function formatUsageBucket(ts, gran) {
+    const dt = new Date(ts * 1000);
+    const pad = n => String(n).padStart(2, '0');
+    const md = pad(dt.getMonth() + 1) + '-' + pad(dt.getDate());
+    return gran === 'day' ? md : md + ' ' + pad(dt.getHours()) + ':00';
+  }
+
+  function usagePt(p) { return p[0].toFixed(2) + ',' + p[1].toFixed(2); }
+
+  // Monotone cubic (Fritsch–Carlson) segments through points, excluding the
+  // initial move-to. Monotone interpolation does not overshoot between
+  // samples, so the curve never dips below zero or spikes past a peak.
+  // With reverse=true the points are walked right-to-left (area bottom edge).
+  function usageSmoothSegments(points, reverse) {
+    const pts = reverse ? points.slice().reverse() : points;
+    const n = pts.length;
+    if (n < 2) return '';
+    const dx = [], slope = [];
+    for (let i = 0; i < n - 1; i++) {
+      dx.push(pts[i + 1][0] - pts[i][0]);
+      slope.push((pts[i + 1][1] - pts[i][1]) / dx[i]);
+    }
+    const m = new Array(n);
+    m[0] = slope[0];
+    m[n - 1] = slope[n - 2];
+    for (let i = 1; i < n - 1; i++) {
+      m[i] = slope[i - 1] * slope[i] <= 0 ? 0 : (slope[i - 1] + slope[i]) / 2;
+    }
+    for (let i = 0; i < n - 1; i++) {
+      if (slope[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
+      const a = m[i] / slope[i], b = m[i + 1] / slope[i];
+      const s = a * a + b * b;
+      if (s > 9) {
+        const tau = 3 / Math.sqrt(s);
+        m[i] = tau * a * slope[i];
+        m[i + 1] = tau * b * slope[i];
+      }
+    }
+    let out = '';
+    for (let i = 0; i < n - 1; i++) {
+      const h = dx[i] / 3;
+      out += 'C' + usagePt([pts[i][0] + h, pts[i][1] + m[i] * h]) + ' ' +
+        usagePt([pts[i + 1][0] - h, pts[i + 1][1] - m[i + 1] * h]) + ' ' + usagePt(pts[i + 1]);
+    }
+    return out;
+  }
+
+  function renderUsageChart(d) {
+    const chart = $('usageChart');
+    const legend = $('usageLegend');
+    const series = d.series || [];
+    const groups = d.topGroups || [];
+    const colors = usageColorMap(d);
+    const labels = usageGroupLabelMap(d);
+    const metric = d.metric;
+
+    if (!series.length || !(d.totals && d.totals.requests)) {
+      chart.innerHTML = '<p class="text-muted usage-empty">' + escapeHtml(t('usage.empty')) + '</p>';
+      legend.innerHTML = '';
+      return;
+    }
+
+    const W = 1000, H = 240, padL = 56, padR = 8, padT = 8, padB = 28;
+    const innerW = W - padL - padR, innerH = H - padT - padB;
+    const stackTotal = b => groups.reduce((s, g) => s + (b.groups[g] || 0), 0);
+    const max = Math.max(...series.map(stackTotal), 0) || 1;
+    const slot = innerW / series.length;
+    const barW = Math.max(1, slot * 0.72);
+    const baseY = padT + innerH;
+    const toY = v => baseY - (v / max) * innerH;
+    // A curve needs at least two points; a single bucket falls back to a bar.
+    const curve = ($('usageChartType') ? $('usageChartType').value : 'curve') !== 'bar' && series.length > 1;
+
+    let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" class="usage-svg" role="img">';
+    for (let i = 0; i <= 4; i++) {
+      const y = padT + innerH - (innerH * i) / 4;
+      svg += '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + y + '" y2="' + y + '" class="usage-grid"/>' +
+        '<text x="' + (padL - 6) + '" y="' + (y + 4) + '" text-anchor="end" class="usage-axis">' +
+        escapeHtml(formatUsageMetric(metric, (max * i) / 4)) + '</text>';
+    }
+
+    if (curve) {
+      // Stacked smooth areas: each layer spans from the previous cumulative
+      // line up to its own cumulative line.
+      const xs = series.map((_, i) => padL + i * slot + slot / 2);
+      let lower = series.map(() => 0);
+      const layers = [];
+      for (const g of groups) {
+        const upper = series.map((b, i) => lower[i] + (b.groups[g] || 0));
+        layers.push({ g, lower, upper });
+        lower = upper;
+      }
+      // Paint from the top layer down so lower lines stay visible.
+      for (const layer of layers.slice().reverse()) {
+        const top = xs.map((x, i) => [x, toY(layer.upper[i])]);
+        const bottom = xs.map((x, i) => [x, toY(layer.lower[i])]);
+        const area = 'M' + usagePt(top[0]) + usageSmoothSegments(top, false) +
+          'L' + usagePt(bottom[bottom.length - 1]) + usageSmoothSegments(bottom, true) + 'Z';
+        svg += '<path d="' + area + '" fill="' + colors[layer.g] + '" class="usage-area"/>' +
+          '<path d="M' + usagePt(top[0]) + usageSmoothSegments(top, false) + '" stroke="' + colors[layer.g] + '" class="usage-line"/>';
+      }
+    }
+
+    const labelEvery = Math.max(1, Math.ceil(series.length / 8));
+    series.forEach((b, i) => {
+      const x = padL + i * slot + (slot - barW) / 2;
+      let y = baseY;
+      const tip = [formatUsageBucket(b.t, d.granularity)];
+      for (const g of groups) {
+        const v = b.groups[g] || 0;
+        if (v <= 0) continue;
+        if (!curve) {
+          const h = (v / max) * innerH;
+          y -= h;
+          svg += '<rect x="' + x.toFixed(2) + '" y="' + y.toFixed(2) + '" width="' + barW.toFixed(2) + '" height="' + h.toFixed(2) +
+            '" fill="' + colors[g] + '"/>';
+        }
+        tip.push(usageDimLabel(d.groupBy, g, labels[g]) + ': ' + formatUsageMetric(metric, v));
+      }
+      // Full-height transparent hit area carries the tooltip.
+      svg += '<rect x="' + (padL + i * slot).toFixed(2) + '" y="' + padT + '" width="' + slot.toFixed(2) + '" height="' + innerH +
+        '" class="usage-hit"><title>' + escapeHtml(tip.join('\n')) + '</title></rect>';
+      if (i % labelEvery === 0) {
+        svg += '<text x="' + (padL + i * slot + slot / 2).toFixed(2) + '" y="' + (H - 8) + '" text-anchor="middle" class="usage-axis">' +
+          escapeHtml(formatUsageBucket(b.t, d.granularity)) + '</text>';
+      }
+    });
+    svg += '</svg>';
+    chart.innerHTML = svg;
+
+    legend.innerHTML = groups.map(g =>
+      '<span class="usage-legend-item"><span class="usage-swatch" style="background:' + colors[g] + '"></span>' +
+      escapeHtml(usageDimLabel(d.groupBy, g, labels[g])) + '</span>').join('');
+  }
+
+  function renderUsageBreakdown(d) {
+    const el = $('usageBreakdown');
+    const rows = d.breakdown || [];
+    if (!rows.length) { el.innerHTML = ''; return; }
+    const colors = usageColorMap(d);
+    const total = (d.totals && (d.metric === 'tokens' ? d.totals.tokens : d.metric === 'requests' ? d.totals.requests : d.totals.credits)) || 0;
+    const metricOf = g => d.metric === 'tokens' ? g.tokens : d.metric === 'requests' ? g.requests : g.credits;
+    let html = '<table class="logs-table usage-table"><thead><tr>' +
+      '<th>' + escapeHtml(t('usage.dim.' + d.groupBy)) + '</th>' +
+      '<th class="num">' + escapeHtml(t('usage.metric.credits')) + '</th>' +
+      '<th class="num">' + escapeHtml(t('usage.inputTokens')) + '</th>' +
+      '<th class="num">' + escapeHtml(t('usage.outputTokens')) + '</th>' +
+      '<th class="num">' + escapeHtml(t('usage.metric.requests')) + '</th>' +
+      '<th class="num">' + escapeHtml(t('usage.errors')) + '</th>' +
+      '<th>' + escapeHtml(t('usage.share')) + '</th>' +
+      '</tr></thead><tbody>';
+    for (const g of rows) {
+      const pct = total > 0 ? (metricOf(g) / total) * 100 : 0;
+      const color = colors[g.key] || colors[USAGE_OTHER] || USAGE_COLORS[USAGE_COLORS.length - 1];
+      html += '<tr class="usage-row" data-key="' + escapeAttr(g.key === '' ? '-' : g.key) + '" title="' + escapeAttr(t('usage.clickToFilter')) + '">' +
+        '<td><span class="usage-swatch" style="background:' + color + '"></span>' + escapeHtml(usageDimLabel(d.groupBy, g.key, g.label)) + '</td>' +
+        '<td class="num">' + escapeHtml(formatUsageMetric('credits', g.credits)) + '</td>' +
+        '<td class="num">' + formatNum(g.inputTokens || 0) + '</td>' +
+        '<td class="num">' + formatNum(g.outputTokens || 0) + '</td>' +
+        '<td class="num">' + formatNum(g.requests || 0) + '</td>' +
+        '<td class="num">' + (g.errors ? '<span class="text-destructive">' + formatNum(g.errors) + '</span>' : '0') + '</td>' +
+        '<td><div class="usage-share"><div class="usage-share-bar" style="width:' + pct.toFixed(1) + '%;background:' + color + '"></div></div>' +
+        '<span class="usage-share-pct">' + pct.toFixed(1) + '%</span></td>' +
+        '</tr>';
+    }
+    html += '</tbody></table>';
+    el.innerHTML = html;
+  }
+
+  function setUsageFilter(dim, raw) {
+    if (raw === '__all__' || raw === undefined) delete usageState.filters[dim];
+    else usageState.filters[dim] = raw === '-' ? '' : raw;
+  }
+
+  function bindUsageEvents() {
+    if (!$('tabUsage')) return;
+    ['usageRange', 'usageGranularity', 'usageGroupBy', 'usageMetric'].forEach(id => {
+      $(id).addEventListener('change', loadUsage);
+    });
+    // Chart style is purely visual: redraw from cached data, no refetch.
+    $('usageChartType').addEventListener('change', () => { if (usageState.data) renderUsageChart(usageState.data); });
+    $('usageRefreshBtn').addEventListener('click', loadUsage);
+    $('usageResetBtn').addEventListener('click', () => { usageState.filters = {}; loadUsage(); });
+    for (const dim of USAGE_DIMS) {
+      $('usageFilter-' + dim).addEventListener('change', e => { setUsageFilter(dim, e.target.value); loadUsage(); });
+    }
+    // Clicking a breakdown row drills down: filter on that value.
+    $('usageBreakdown').addEventListener('click', e => {
+      const row = e.target.closest('.usage-row');
+      const d = usageState.data;
+      if (!row || !d || row.dataset.key === USAGE_OTHER) return;
+      setUsageFilter(d.groupBy, row.dataset.key);
+      loadUsage();
+    });
   }
 
   async function loadAccounts() {
@@ -3283,6 +3598,7 @@
     qsa('.tab-content').forEach(c => c.classList.add('hidden'));
     $('tab' + tab.charAt(0).toUpperCase() + tab.slice(1)).classList.remove('hidden');
     if (tab === 'logs') loadLogs();
+    if (tab === 'usage') loadUsage();
   }
 
   // Event wiring
@@ -3355,6 +3671,8 @@
       logsFilter = e.target.value;
       loadLogs();
     });
+
+    bindUsageEvents();
   }
 
   function bindAccountEvents() {
@@ -3362,6 +3680,7 @@
       privacyModeEnabled = e.target.checked;
       localStorage.setItem('privacyMode', privacyModeEnabled);
       renderAccounts();
+      renderUsage();
     });
 
     $('exportBtn').addEventListener('click', showExportModal);
