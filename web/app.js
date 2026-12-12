@@ -994,14 +994,17 @@
 
     const W = 1000, H = 240, padL = 56, padR = 8, padT = 8, padB = 28;
     const innerW = W - padL - padR, innerH = H - padT - padB;
+    // A curve needs at least two points; a single bucket falls back to a bar.
+    const curve = ($('usageChartType') ? $('usageChartType').value : 'curve') !== 'bar' && series.length > 1;
+    // Bars stack (top = bucket total); curves are independent per group, so
+    // the y axis scales to the largest single-group value instead.
     const stackTotal = b => groups.reduce((s, g) => s + (b.groups[g] || 0), 0);
-    const max = Math.max(...series.map(stackTotal), 0) || 1;
+    const groupMax = b => groups.reduce((m, g) => Math.max(m, b.groups[g] || 0), 0);
+    const max = Math.max(...series.map(curve ? groupMax : stackTotal), 0) || 1;
     const slot = innerW / series.length;
     const barW = Math.max(1, slot * 0.72);
     const baseY = padT + innerH;
     const toY = v => baseY - (v / max) * innerH;
-    // A curve needs at least two points; a single bucket falls back to a bar.
-    const curve = ($('usageChartType') ? $('usageChartType').value : 'curve') !== 'bar' && series.length > 1;
 
     let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" class="usage-svg" role="img">';
     for (let i = 0; i <= 4; i++) {
@@ -1012,24 +1015,16 @@
     }
 
     if (curve) {
-      // Stacked smooth areas: each layer spans from the previous cumulative
-      // line up to its own cumulative line.
+      // Independent smooth curves: every group is drawn from zero with a
+      // faint fill down to the baseline, so overlapping groups stay readable.
       const xs = series.map((_, i) => padL + i * slot + slot / 2);
-      let lower = series.map(() => 0);
-      const layers = [];
-      for (const g of groups) {
-        const upper = series.map((b, i) => lower[i] + (b.groups[g] || 0));
-        layers.push({ g, lower, upper });
-        lower = upper;
-      }
-      // Paint from the top layer down so lower lines stay visible.
-      for (const layer of layers.slice().reverse()) {
-        const top = xs.map((x, i) => [x, toY(layer.upper[i])]);
-        const bottom = xs.map((x, i) => [x, toY(layer.lower[i])]);
-        const area = 'M' + usagePt(top[0]) + usageSmoothSegments(top, false) +
-          'L' + usagePt(bottom[bottom.length - 1]) + usageSmoothSegments(bottom, true) + 'Z';
-        svg += '<path d="' + area + '" fill="' + colors[layer.g] + '" class="usage-area"/>' +
-          '<path d="M' + usagePt(top[0]) + usageSmoothSegments(top, false) + '" stroke="' + colors[layer.g] + '" class="usage-line"/>';
+      // Paint lowest-ranked first so the largest group ends up on top.
+      for (const g of groups.slice().reverse()) {
+        const pts = xs.map((x, i) => [x, toY(series[i].groups[g] || 0)]);
+        const line = 'M' + usagePt(pts[0]) + usageSmoothSegments(pts, false);
+        const area = line + 'L' + usagePt([xs[xs.length - 1], baseY]) + 'L' + usagePt([xs[0], baseY]) + 'Z';
+        svg += '<path d="' + area + '" fill="' + colors[g] + '" class="usage-area"/>' +
+          '<path d="' + line + '" stroke="' + colors[g] + '" class="usage-line"/>';
       }
     }
 
