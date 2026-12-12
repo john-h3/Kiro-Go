@@ -85,6 +85,8 @@ type Handler struct {
 	// 请求日志 (环形缓冲区，包含成功和失败)
 	requestLogs   []RequestLog
 	requestLogsMu sync.RWMutex
+	// 用量统计 (按小时聚合，持久化到 <configDir>/usage)；nil 时不记录
+	usage *usageStore
 
 	microsoftSelections   map[string]*microsoftProfileSelection
 	microsoftSelectionsMu sync.Mutex
@@ -295,6 +297,10 @@ func NewHandler() *Handler {
 		microsoftSelections:  make(map[string]*microsoftProfileSelection),
 		microsoftCanceled:    make(map[string]time.Time),
 		microsoftDiscoveries: make(map[string]*microsoftProfileDiscovery),
+		usage:                newUsageStore(usageDir(), usageDefaultRetention),
+	}
+	if err := h.usage.Load(); err != nil {
+		logger.Warnf("[Usage] load failed: %v", err)
 	}
 	// 启动后台刷新
 	go h.backgroundRefresh()
@@ -1369,7 +1375,7 @@ func (h *Handler) handleClaudeStream(ctx context.Context, w http.ResponseWriter,
 			if !messageStarted {
 				continue
 			}
-			h.recordFailureWithDetails("claude", model, account.ID, err, originalModel)
+			h.recordFailureWithDetails("claude", model, account.ID, apiKeyID, err, originalModel)
 			h.sendSSE(w, flusher, "error", map[string]interface{}{
 				"type":  "error",
 				"error": map[string]string{"type": "api_error", "message": err.Error()},
@@ -1402,7 +1408,7 @@ func (h *Handler) handleClaudeStream(ctx context.Context, w http.ResponseWriter,
 		h.pool.RecordSuccess(account.ID)
 		h.pool.UpdateStats(account.ID, inputTokens+outputTokens, credits)
 		h.promptCache.Update(account.ID, cacheProfile)
-		h.recordSuccessLog("claude", model, account.ID, inputTokens+outputTokens, credits, time.Since(reqStart).Milliseconds(), originalModel)
+		h.recordSuccessLog("claude", model, account.ID, apiKeyID, inputTokens, outputTokens, credits, time.Since(reqStart).Milliseconds(), originalModel)
 
 		stopReason := mapClaudeStopReason(upstreamStopReason, len(toolUses))
 
@@ -1426,7 +1432,7 @@ func (h *Handler) handleClaudeStream(ctx context.Context, w http.ResponseWriter,
 		return
 	}
 
-	h.recordFailureWithDetails("claude", model, "", lastErr, originalModel)
+	h.recordFailureWithDetails("claude", model, "", apiKeyID, lastErr, originalModel)
 	h.sendClaudeError(w, 500, "api_error", lastErr.Error())
 }
 
@@ -1461,6 +1467,9 @@ func (h *Handler) saveStats() {
 		int(atomic.LoadInt64(&h.totalTokens)),
 		h.getCredits(),
 	)
+	if err := h.usage.Flush(); err != nil {
+		logger.Warnf("[Usage] flush failed: %v", err)
+	}
 }
 
 // getCredits 线程安全获取 credits
@@ -1499,9 +1508,10 @@ func (h *Handler) recordSuccessForApiKey(apiKeyID string, inputTokens, outputTok
 }
 
 // recordFailureWithDetails records a failure and stores it in the request logs.
-func (h *Handler) recordFailureWithDetails(endpoint, model, accountID string, err error, originalModels ...string) {
+func (h *Handler) recordFailureWithDetails(endpoint, model, accountID, apiKeyID string, err error, originalModels ...string) {
 	atomic.AddInt64(&h.totalRequests, 1)
 	atomic.AddInt64(&h.failedRequests, 1)
+	h.recordUsage(endpoint, model, accountID, apiKeyID, false, 0, 0, 0)
 
 	if err == nil {
 		return
@@ -1528,14 +1538,15 @@ func (h *Handler) recordFailureWithDetails(endpoint, model, accountID string, er
 }
 
 // recordSuccessLog records a successful request in the request logs.
-func (h *Handler) recordSuccessLog(endpoint, model, accountID string, tokens int, credits float64, durationMs int64, originalModels ...string) {
+func (h *Handler) recordSuccessLog(endpoint, model, accountID, apiKeyID string, inputTokens, outputTokens int, credits float64, durationMs int64, originalModels ...string) {
+	h.recordUsage(endpoint, model, accountID, apiKeyID, true, inputTokens, outputTokens, credits)
 	entry := RequestLog{
 		Time:      time.Now().Unix(),
 		Endpoint:  endpoint,
 		Model:     model,
 		AccountID: accountID,
 		Status:    "success",
-		Tokens:    tokens,
+		Tokens:    inputTokens + outputTokens,
 		Credits:   credits,
 		Duration:  durationMs,
 	}
@@ -1699,7 +1710,7 @@ func (h *Handler) handleClaudeNonStream(ctx context.Context, w http.ResponseWrit
 		h.pool.RecordSuccess(account.ID)
 		h.pool.UpdateStats(account.ID, inputTokens+outputTokens, credits)
 		h.promptCache.Update(account.ID, cacheProfile)
-		h.recordSuccessLog("claude", model, account.ID, inputTokens+outputTokens, credits, time.Since(reqStart).Milliseconds(), originalModel)
+		h.recordSuccessLog("claude", model, account.ID, apiKeyID, inputTokens, outputTokens, credits, time.Since(reqStart).Milliseconds(), originalModel)
 
 		responseThinkingContent := rawThinkingContent
 		includeEmptyThinkingBlock := thinking && thinkingOpts.OmitDisplay && rawThinkingContent != ""
@@ -1739,7 +1750,7 @@ func (h *Handler) handleClaudeNonStream(ctx context.Context, w http.ResponseWrit
 		return
 	}
 
-	h.recordFailureWithDetails("claude", model, "", lastErr, originalModel)
+	h.recordFailureWithDetails("claude", model, "", apiKeyID, lastErr, originalModel)
 	h.sendClaudeError(w, 500, "api_error", lastErr.Error())
 }
 
@@ -2172,7 +2183,7 @@ func (h *Handler) handleOpenAIStream(ctx context.Context, w http.ResponseWriter,
 			if !responseStarted {
 				continue
 			}
-			h.recordFailureWithDetails("openai", model, account.ID, err, originalModel)
+			h.recordFailureWithDetails("openai", model, account.ID, apiKeyID, err, originalModel)
 			sendStreamError(err)
 			return
 		}
@@ -2204,7 +2215,7 @@ func (h *Handler) handleOpenAIStream(ctx context.Context, w http.ResponseWriter,
 		h.recordSuccessForApiKey(apiKeyID, inputTokens, outputTokens, credits)
 		h.pool.RecordSuccess(account.ID)
 		h.pool.UpdateStats(account.ID, inputTokens+outputTokens, credits)
-		h.recordSuccessLog("openai", model, account.ID, inputTokens+outputTokens, credits, time.Since(reqStart).Milliseconds(), originalModel)
+		h.recordSuccessLog("openai", model, account.ID, apiKeyID, inputTokens, outputTokens, credits, time.Since(reqStart).Milliseconds(), originalModel)
 		finishReason := mapOpenAIFinishReason(upstreamStopReason, len(toolCalls))
 
 		chunk := map[string]interface{}{
@@ -2235,7 +2246,7 @@ func (h *Handler) handleOpenAIStream(ctx context.Context, w http.ResponseWriter,
 		return
 	}
 
-	h.recordFailureWithDetails("openai", model, "", lastErr, originalModel)
+	h.recordFailureWithDetails("openai", model, "", apiKeyID, lastErr, originalModel)
 	h.sendOpenAIError(w, 500, "server_error", lastErr.Error())
 }
 
@@ -2336,7 +2347,7 @@ func (h *Handler) handleOpenAINonStream(ctx context.Context, w http.ResponseWrit
 		h.recordSuccessForApiKey(apiKeyID, inputTokens, outputTokens, credits)
 		h.pool.RecordSuccess(account.ID)
 		h.pool.UpdateStats(account.ID, inputTokens+outputTokens, credits)
-		h.recordSuccessLog("openai", model, account.ID, inputTokens+outputTokens, credits, time.Since(reqStart).Milliseconds(), originalModel)
+		h.recordSuccessLog("openai", model, account.ID, apiKeyID, inputTokens, outputTokens, credits, time.Since(reqStart).Milliseconds(), originalModel)
 
 		thinkingFormat := config.GetThinkingConfig().OpenAIFormat
 		resp := KiroToOpenAIResponseWithReasoning(finalContent, reasoningContent, toolUses, inputTokens, outputTokens, model, thinkingFormat, upstreamStopReason)
@@ -2350,7 +2361,7 @@ func (h *Handler) handleOpenAINonStream(ctx context.Context, w http.ResponseWrit
 		return
 	}
 
-	h.recordFailureWithDetails("openai", model, "", lastErr, originalModel)
+	h.recordFailureWithDetails("openai", model, "", apiKeyID, lastErr, originalModel)
 	h.sendOpenAIError(w, 500, "server_error", lastErr.Error())
 }
 
@@ -2567,6 +2578,8 @@ func (h *Handler) handleAdminAPI(w http.ResponseWriter, r *http.Request) {
 		h.apiGetSettings(w, r)
 	case path == "/settings" && r.Method == "POST":
 		h.apiUpdateSettings(w, r)
+	case path == "/usage" && r.Method == "GET":
+		h.apiGetUsage(w, r)
 	case path == "/stats" && r.Method == "GET":
 		h.apiGetStats(w, r)
 	case path == "/stats/reset" && r.Method == "POST":

@@ -108,6 +108,8 @@
                 data-i18n="tabs.settings"></span></button>
             <button type="button" class="tab" data-tab="api"><i class="fa-solid fa-plug tab-icon"></i><span
                 data-i18n="tabs.api"></span></button>
+            <button type="button" class="tab" data-tab="usage"><i class="fa-solid fa-chart-column tab-icon"></i><span
+                data-i18n="tabs.usage"></span></button>
             <button type="button" class="tab" data-tab="logs"><i class="fa-solid fa-list tab-icon"></i><span
                 data-i18n="tabs.logs"></span></button>
           </div>
@@ -509,6 +511,67 @@
           </div>
           <p class="api-hint"><i class="fa-solid fa-key"></i><span data-i18n="api.statsHint"></span></p>
         </section>
+      </div>
+
+      <!-- Usage tab -->
+      <div id="tabUsage" class="tab-content hidden">
+        <div class="card">
+          <div class="card-header logs-header">
+            <span class="card-title" data-i18n="usage.title"></span>
+            <div class="logs-actions">
+              <select id="usageRange" class="w-32!" data-i18n-aria-label="usage.range">
+                <option value="1" data-i18n="usage.range24h"></option>
+                <option value="7" data-i18n="usage.range7d"></option>
+                <option value="30" data-i18n="usage.range30d"></option>
+              </select>
+              <select id="usageGranularity" class="w-32!" data-i18n-aria-label="usage.granularity">
+                <option value="" data-i18n="usage.granAuto"></option>
+                <option value="hour" data-i18n="usage.granHour"></option>
+                <option value="day" data-i18n="usage.granDay"></option>
+              </select>
+              <button class="btn btn-outline btn-sm" id="usageRefreshBtn"><i class="fa-solid fa-rotate"></i><span class="btn-text" data-i18n="usage.refresh"></span></button>
+            </div>
+          </div>
+
+          <div class="usage-filters">
+            <label class="usage-field"><span data-i18n="usage.dim.account"></span><select id="usageFilter-account" data-dim="account"></select></label>
+            <label class="usage-field"><span data-i18n="usage.dim.region"></span><select id="usageFilter-region" data-dim="region"></select></label>
+            <label class="usage-field"><span data-i18n="usage.dim.model"></span><select id="usageFilter-model" data-dim="model"></select></label>
+            <label class="usage-field"><span data-i18n="usage.dim.endpoint"></span><select id="usageFilter-endpoint" data-dim="endpoint"></select></label>
+            <label class="usage-field"><span data-i18n="usage.dim.apiKey"></span><select id="usageFilter-apiKey" data-dim="apiKey"></select></label>
+            <button class="btn btn-outline btn-sm usage-reset" id="usageResetBtn"><i class="fa-solid fa-filter-circle-xmark"></i><span class="btn-text" data-i18n="usage.resetFilters"></span></button>
+          </div>
+
+          <div class="usage-totals" id="usageTotals"></div>
+
+          <div class="usage-chart-head">
+            <label class="usage-field usage-field--inline"><span data-i18n="usage.groupBy"></span>
+              <select id="usageGroupBy">
+                <option value="model" data-i18n="usage.dim.model"></option>
+                <option value="account" data-i18n="usage.dim.account"></option>
+                <option value="region" data-i18n="usage.dim.region"></option>
+                <option value="endpoint" data-i18n="usage.dim.endpoint"></option>
+                <option value="apiKey" data-i18n="usage.dim.apiKey"></option>
+              </select>
+            </label>
+            <label class="usage-field usage-field--inline"><span data-i18n="usage.metric"></span>
+              <select id="usageMetric">
+                <option value="credits" data-i18n="usage.metric.credits"></option>
+                <option value="tokens" data-i18n="usage.metric.tokens"></option>
+                <option value="requests" data-i18n="usage.metric.requests"></option>
+              </select>
+            </label>
+            <label class="usage-field usage-field--inline"><span data-i18n="usage.chartType"></span>
+              <select id="usageChartType">
+                <option value="curve" data-i18n="usage.chartCurve"></option>
+                <option value="bar" data-i18n="usage.chartBar"></option>
+              </select>
+            </label>
+          </div>
+          <div class="usage-chart" id="usageChart"></div>
+          <div class="usage-legend" id="usageLegend"></div>
+          <div class="usage-breakdown" id="usageBreakdown"></div>
+        </div>
       </div>
 
       <!-- Logs tab -->
