@@ -581,6 +581,8 @@
   "usage.loadFailed": "Failed to load usage data",
   "usage.inputOutput": "In {0} / Out {1}",
   "usage.successErrors": "OK {0} / Failed {1}",
+  "usage.cost": "Cost (USD)",
+  "usage.costRate": "$20 / 1000 credits",
   "usage.successRate": "Success rate",
   "usage.inputTokens": "Input tokens",
   "usage.outputTokens": "Output tokens",

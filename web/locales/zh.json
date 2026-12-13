@@ -581,6 +581,8 @@
   "usage.loadFailed": "加载用量数据失败",
   "usage.inputOutput": "输入 {0} / 输出 {1}",
   "usage.successErrors": "成功 {0} / 失败 {1}",
+  "usage.cost": "成本 (USD)",
+  "usage.costRate": "$20 / 1000 credits",
   "usage.successRate": "成功率",
   "usage.inputTokens": "输入 Tokens",
   "usage.outputTokens": "输出 Tokens",
