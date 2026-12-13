@@ -826,6 +826,13 @@
     return text;
   }
 
+  // Fixed cost basis: USD 20 per 1000 credits, same for every account.
+  const USAGE_USD_PER_CREDIT = 20 / 1000;
+  function formatUsageCost(credits) {
+    const usd = (credits || 0) * USAGE_USD_PER_CREDIT;
+    return '$' + usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
   function formatUsageMetric(metric, v) {
     if (metric === 'credits') return (v || 0).toFixed(v >= 100 ? 1 : 3);
     return formatNum(Math.round(v || 0));
@@ -914,7 +921,8 @@
         t('usage.inputOutput', formatNum(tot.inputTokens || 0), formatNum(tot.outputTokens || 0))) +
       cell(t('usage.metric.requests'), formatNum(tot.requests || 0),
         t('usage.successErrors', formatNum(tot.success || 0), formatNum(tot.errors || 0))) +
-      cell(t('usage.successRate'), rate);
+      cell(t('usage.successRate'), rate) +
+      cell(t('usage.cost'), formatUsageCost(tot.credits), t('usage.costRate'));
   }
 
   function usageColorMap(d) {
@@ -1043,7 +1051,8 @@
           svg += '<rect x="' + x.toFixed(2) + '" y="' + y.toFixed(2) + '" width="' + barW.toFixed(2) + '" height="' + h.toFixed(2) +
             '" fill="' + colors[g] + '"/>';
         }
-        tip.push(usageDimLabel(d.groupBy, g, labels[g]) + ': ' + formatUsageMetric(metric, v));
+        tip.push(usageDimLabel(d.groupBy, g, labels[g]) + ': ' + formatUsageMetric(metric, v) +
+          (metric === 'credits' ? ' (' + formatUsageCost(v) + ')' : ''));
       }
       // Full-height transparent hit area carries the tooltip.
       svg += '<rect x="' + (padL + i * slot).toFixed(2) + '" y="' + padT + '" width="' + slot.toFixed(2) + '" height="' + innerH +
@@ -1071,6 +1080,7 @@
     let html = '<table class="logs-table usage-table"><thead><tr>' +
       '<th>' + escapeHtml(t('usage.dim.' + d.groupBy)) + '</th>' +
       '<th class="num">' + escapeHtml(t('usage.metric.credits')) + '</th>' +
+      '<th class="num">' + escapeHtml(t('usage.cost')) + '</th>' +
       '<th class="num">' + escapeHtml(t('usage.inputTokens')) + '</th>' +
       '<th class="num">' + escapeHtml(t('usage.outputTokens')) + '</th>' +
       '<th class="num">' + escapeHtml(t('usage.metric.requests')) + '</th>' +
@@ -1083,6 +1093,7 @@
       html += '<tr class="usage-row" data-key="' + escapeAttr(g.key === '' ? '-' : g.key) + '" title="' + escapeAttr(t('usage.clickToFilter')) + '">' +
         '<td><span class="usage-swatch" style="background:' + color + '"></span>' + escapeHtml(usageDimLabel(d.groupBy, g.key, g.label)) + '</td>' +
         '<td class="num">' + escapeHtml(formatUsageMetric('credits', g.credits)) + '</td>' +
+        '<td class="num">' + escapeHtml(formatUsageCost(g.credits)) + '</td>' +
         '<td class="num">' + formatNum(g.inputTokens || 0) + '</td>' +
         '<td class="num">' + formatNum(g.outputTokens || 0) + '</td>' +
         '<td class="num">' + formatNum(g.requests || 0) + '</td>' +

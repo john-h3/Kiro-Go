@@ -568,6 +568,8 @@
   "usage.loadFailed": "Tải dữ liệu sử dụng thất bại",
   "usage.inputOutput": "Vào {0} / Ra {1}",
   "usage.successErrors": "Thành công {0} / Lỗi {1}",
+  "usage.cost": "Chi phí (USD)",
+  "usage.costRate": "$20 / 1000 credits",
   "usage.successRate": "Tỷ lệ thành công",
   "usage.inputTokens": "Tokens vào",
   "usage.outputTokens": "Tokens ra",
