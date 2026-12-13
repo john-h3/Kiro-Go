@@ -548,6 +548,7 @@
   "usage.granAuto": "Tự động",
   "usage.granHour": "Theo giờ",
   "usage.granDay": "Theo ngày",
+  "usage.autoRefresh": "Tự làm mới",
   "usage.refresh": "Làm mới",
   "usage.resetFilters": "Xóa bộ lọc",
   "usage.dim.account": "Tài khoản",

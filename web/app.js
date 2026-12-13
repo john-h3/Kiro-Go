@@ -851,7 +851,8 @@
     return p.toString();
   }
 
-  async function loadUsage() {
+  // silent=true is used by auto-refresh: failures don't toast every tick.
+  async function loadUsage(silent) {
     if (usageState.loading) return;
     usageState.loading = true;
     try {
@@ -860,7 +861,7 @@
       usageState.data = await res.json();
       renderUsage();
     } catch (e) {
-      toast(t('usage.loadFailed'), 'error');
+      if (silent !== true) toast(t('usage.loadFailed'), 'error');
     } finally {
       usageState.loading = false;
     }
@@ -1099,14 +1100,30 @@
     else usageState.filters[dim] = raw === '-' ? '' : raw;
   }
 
+  let usageAutoTimer = null;
+  function toggleUsageAutoRefresh() {
+    const on = $('usageAutoRefresh').checked;
+    if (usageAutoTimer) { clearInterval(usageAutoTimer); usageAutoTimer = null; }
+    if (on) {
+      usageAutoTimer = setInterval(() => {
+        const tab = $('tabUsage');
+        if (tab.classList.contains('hidden')) return;
+        // Re-rendering rebuilds the filter selects; skip while one is open.
+        if (tab.querySelector('.custom-select.is-open')) return;
+        loadUsage(true);
+      }, 5000);
+    }
+  }
+
   function bindUsageEvents() {
     if (!$('tabUsage')) return;
+    $('usageAutoRefresh').addEventListener('change', toggleUsageAutoRefresh);
     ['usageRange', 'usageGranularity', 'usageGroupBy', 'usageMetric'].forEach(id => {
-      $(id).addEventListener('change', loadUsage);
+      $(id).addEventListener('change', () => loadUsage());
     });
     // Chart style is purely visual: redraw from cached data, no refetch.
     $('usageChartType').addEventListener('change', () => { if (usageState.data) renderUsageChart(usageState.data); });
-    $('usageRefreshBtn').addEventListener('click', loadUsage);
+    $('usageRefreshBtn').addEventListener('click', () => loadUsage());
     $('usageResetBtn').addEventListener('click', () => { usageState.filters = {}; loadUsage(); });
     for (const dim of USAGE_DIMS) {
       $('usageFilter-' + dim).addEventListener('change', e => { setUsageFilter(dim, e.target.value); loadUsage(); });

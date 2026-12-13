@@ -561,6 +561,7 @@
   "usage.granAuto": "Auto",
   "usage.granHour": "Hourly",
   "usage.granDay": "Daily",
+  "usage.autoRefresh": "Auto-refresh",
   "usage.refresh": "Refresh",
   "usage.resetFilters": "Clear filters",
   "usage.dim.account": "Account",

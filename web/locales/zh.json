@@ -561,6 +561,7 @@
   "usage.granAuto": "自动",
   "usage.granHour": "按小时",
   "usage.granDay": "按天",
+  "usage.autoRefresh": "自动刷新",
   "usage.refresh": "刷新",
   "usage.resetFilters": "清除筛选",
   "usage.dim.account": "账号",
